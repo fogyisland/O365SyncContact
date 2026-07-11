@@ -10,13 +10,36 @@ Describe 'Module loads' {
 }
 
 Describe 'Send-SyncReport' {
-    BeforeAll { Mock -ModuleName MailContactSync Send-MailMessage { } }
+    BeforeAll {
+        # 桩必须有全部编码/相关参数，让 Pester ParameterFilter 能取值
+        function global:Send-MailMessage {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$SmtpServer,
+                [Parameter()][int]$Port,
+                [Parameter()][string]$From,
+                [Parameter()][string[]]$To,
+                [Parameter()][string]$Subject,
+                [Parameter()][string]$Body,
+                [Parameter()][switch]$BodyAsHtml,
+                [Parameter()][System.Text.Encoding]$Encoding,
+                [Parameter()][System.Text.Encoding]$SubjectEncoding,
+                [Parameter()][System.Text.Encoding]$BodyEncoding,
+                [Parameter()][switch]$UseSsl,
+                [Parameter()][pscredential]$Credential
+            )
+        }
+        Mock -ModuleName MailContactSync Send-MailMessage { }
+    }
     It 'sends UTF-8 mail with configured params' {
         $cfg = @{ SmtpServer='smtp.x.com'; SmtpPort=25; SmtpUseSsl=$false;
                   SmtpFrom='from@x.com'; SmtpTo=@('to@x.com'); SmtpCredentialPath='' }
         Send-SyncReport -Config $cfg -HtmlBody '<html>中文</html>' -Subject '同步报告'
         Should -Invoke -ModuleName MailContactSync Send-MailMessage -Times 1 -ParameterFilter {
-            $Encoding -eq ([System.Text.Encoding]::UTF8) -and $BodyAsHtml -eq $true
+            $Encoding -eq ([System.Text.Encoding]::UTF8) -and
+            $SubjectEncoding -eq ([System.Text.Encoding]::UTF8) -and
+            $BodyEncoding -eq ([System.Text.Encoding]::UTF8) -and
+            $BodyAsHtml -eq $true
         }
     }
 }

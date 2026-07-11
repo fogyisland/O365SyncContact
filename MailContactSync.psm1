@@ -251,7 +251,9 @@ function Send-SyncReport {
         Subject     = $Subject
         Body        = $HtmlBody
         BodyAsHtml  = $true
-        Encoding    = [System.Text.Encoding]::UTF8
+        Encoding       = [System.Text.Encoding]::UTF8
+        SubjectEncoding = [System.Text.Encoding]::UTF8
+        BodyEncoding    = [System.Text.Encoding]::UTF8
     }
     if ($Config.SmtpUseSsl) { $params.UseSsl = $true }
     if ($Config.SmtpCredentialPath -and (Test-Path -LiteralPath $Config.SmtpCredentialPath)) {
