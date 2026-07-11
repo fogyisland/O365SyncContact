@@ -14,6 +14,7 @@
 - 托管标记固定用 **`CustomAttribute2`**（默认值 `"CSVSync"`，可配置）。禁止读写 `CustomAttribute1`。
 - 完全镜像同步：只对带托管标记的联系人做比对与删除；无标记的联系人绝不触碰。
 - 中文编码三处必须显式 UTF-8：`Import-Csv -Encoding UTF8`、日志 `Out-File -Encoding UTF8` + `[Console]::OutputEncoding`、SMTP `SubjectEncoding`/`BodyEncoding = [Text.Encoding]::UTF8`。
+- **所有含中文字面量的 `.ps1`/`.psm1` 必须存为 UTF-8 with BOM**：Windows PowerShell 5.1 对无 BOM 的脚本按系统 ANSI(GBK)解码，会把中文变乱码(运行时)。保存后用 `head -c3 file | od -An -tx1` 应为 `ef bb bf`。
 - CSV 唯一键 = `Email`（比对时统一小写、去空格）。必填列：`Email`、`DisplayName`。
 - 单行失败不中断整体；每次执行都发邮件（含"本次无变更"）。
 - 邮件配色固定：新增=绿色 `#2e7d32` / 修改=橙色 `#ef6c00` / 删除=红色 `#c62828`。
