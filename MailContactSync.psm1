@@ -82,4 +82,40 @@ function Compare-ContactSets {
     }
 }
 
+function Add-DisplayNameTag {
+    [CmdletBinding()]
+    param(
+        [object[]]$Contacts = @(),
+        [string]$Tag = '(coremail)'
+    )
+    if (-not $Contacts -or $Contacts.Count -eq 0) { return @() }
+    $suffix = " $Tag"
+    $result = New-Object System.Collections.Generic.List[object]
+    foreach ($c in $Contacts) {
+        $getProp = {
+            param($Obj, $Name)
+            $p = $Obj.PSObject.Properties[$Name]
+            if ($p) { "$($p.Value)" } else { '' }
+        }
+        $name = & $getProp $c 'DisplayName'
+        if ($name.EndsWith($suffix, [System.StringComparison]::Ordinal)) {
+            $newName = $name
+        } else {
+            $newName = "$name$suffix"
+        }
+        $result.Add([pscustomobject]@{
+            Email        = (& $getProp $c 'Email').Trim()
+            DisplayName  = $newName
+            FirstName    = (& $getProp $c 'FirstName').Trim()
+            LastName     = (& $getProp $c 'LastName').Trim()
+            Company      = (& $getProp $c 'Company').Trim()
+            Department   = (& $getProp $c 'Department').Trim()
+            Title        = (& $getProp $c 'Title').Trim()
+            Phone        = (& $getProp $c 'Phone').Trim()
+            MobilePhone  = (& $getProp $c 'MobilePhone').Trim()
+        })
+    }
+    return $result.ToArray()
+}
+
 Export-ModuleMember -Function *-*

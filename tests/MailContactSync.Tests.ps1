@@ -60,3 +60,42 @@ Describe 'Compare-ContactSets' {
         $script:diff.ToUpdate[0].ChangedFields | Should -Not -Contain 'DisplayName'
     }
 }
+
+Describe 'Add-DisplayNameTag' {
+    BeforeAll {
+        $script:contacts = @(
+            [pscustomobject]@{ Email='a@x.com'; DisplayName='张三' }
+            [pscustomobject]@{ Email='b@x.com'; DisplayName='John Doe' }
+            [pscustomobject]@{ Email='c@x.com'; DisplayName='王五 (coremail)' }
+            [pscustomobject]@{ Email='d@x.com'; DisplayName='Alice (coremail)' }
+        )
+        $script:tagged = Add-DisplayNameTag -Contacts $script:contacts
+    }
+    It 'appends tag to plain Chinese name' {
+        ($script:tagged | Where-Object Email -EQ 'a@x.com').DisplayName | Should -Be '张三 (coremail)'
+    }
+    It 'appends tag to plain English name' {
+        ($script:tagged | Where-Object Email -EQ 'b@x.com').DisplayName | Should -Be 'John Doe (coremail)'
+    }
+    It 'is idempotent: does not double-append Chinese name with tag' {
+        ($script:tagged | Where-Object Email -EQ 'c@x.com').DisplayName | Should -Be '王五 (coremail)'
+    }
+    It 'is idempotent: does not double-append English name with tag' {
+        ($script:tagged | Where-Object Email -EQ 'd@x.com').DisplayName | Should -Be 'Alice (coremail)'
+    }
+    It 'does not mutate the input objects' {
+        # 输入对象保持原样（防回归：实现不应就地改写）
+        ($script:contacts | Where-Object Email -EQ 'a@x.com').DisplayName | Should -Be '张三'
+    }
+    It 'preserves the count and email keys' {
+        $script:tagged.Count | Should -Be 4
+        ($script:tagged.Email -join ',') | Should -Be 'a@x.com,b@x.com,c@x.com,d@x.com'
+    }
+    It 'handles empty input' {
+        Add-DisplayNameTag -Contacts @() | Should -BeNullOrEmpty
+    }
+    It 'honors a custom tag' {
+        $one = @([pscustomobject]@{ Email='e@x.com'; DisplayName='丙' })
+        (Add-DisplayNameTag -Contacts $one -Tag '(sync)')[0].DisplayName | Should -Be '丙 (sync)'
+    }
+}
