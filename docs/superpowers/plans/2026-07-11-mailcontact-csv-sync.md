@@ -415,26 +415,34 @@ function Add-DisplayNameTag {
         [object[]]$Contacts = @(),
         [string]$Tag = '(coremail)'
     )
-    if ($null -eq $Contacts -or $Contacts.Count -eq 0) { return @() }
-    $suffix = " ($Tag)"
+    if (-not $Contacts -or $Contacts.Count -eq 0) { return @() }
+    # 默认 Tag 已含括号；只前置空格，不再二次包裹。$Tag='(sync)' -> ' (sync)'
+    $suffix = " $Tag"
     $result = New-Object System.Collections.Generic.List[object]
+    # Set-StrictMode -Version Latest 下访问不存在的属性会抛错；
+    # 测试里 pscustomobject 只有 Email/DisplayName，无 FirstName 等，需用 PSObject.Properties 安全读
+    $getProp = {
+        param($Obj, $Name)
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($p) { "$($p.Value)" } else { '' }
+    }
     foreach ($c in $Contacts) {
-        $name = if ($null -eq $c.DisplayName) { '' } else { [string]$c.DisplayName }
+        $name = & $getProp $c 'DisplayName'
         if ($name.EndsWith($suffix, [System.StringComparison]::Ordinal)) {
             $newName = $name
         } else {
             $newName = "$name$suffix"
         }
         $result.Add([pscustomobject]@{
-            Email        = $c.Email
+            Email        = (& $getProp $c 'Email').Trim()
             DisplayName  = $newName
-            FirstName    = $c.FirstName
-            LastName     = $c.LastName
-            Company      = $c.Company
-            Department   = $c.Department
-            Title        = $c.Title
-            Phone        = $c.Phone
-            MobilePhone  = $c.MobilePhone
+            FirstName    = (& $getProp $c 'FirstName').Trim()
+            LastName     = (& $getProp $c 'LastName').Trim()
+            Company      = (& $getProp $c 'Company').Trim()
+            Department   = (& $getProp $c 'Department').Trim()
+            Title        = (& $getProp $c 'Title').Trim()
+            Phone        = (& $getProp $c 'Phone').Trim()
+            MobilePhone  = (& $getProp $c 'MobilePhone').Trim()
         })
     }
     return $result.ToArray()
