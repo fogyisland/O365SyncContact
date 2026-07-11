@@ -1,4 +1,4 @@
-# MailContactSync.psm1 — Office 365 邮件联系人同步逻辑
+﻿# MailContactSync.psm1 — Office 365 邮件联系人同步逻辑
 Set-StrictMode -Version Latest
 
 function Import-ContactCsv {
