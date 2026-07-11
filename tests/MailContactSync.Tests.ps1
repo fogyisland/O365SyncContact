@@ -1,4 +1,9 @@
 ﻿BeforeAll {
+    # 让测试用 ./module/ 下的模块（与 Sync-MailContacts.ps1 保持一致）
+    $localModulePath = Join-Path (Join-Path $PSScriptRoot '..') 'module'
+    if (Test-Path -LiteralPath $localModulePath) {
+        $env:PSModulePath = "$localModulePath$([IO.Path]::PathSeparator)$env:PSModulePath"
+    }
     $modulePath = Join-Path (Join-Path $PSScriptRoot '..') 'MailContactSync.psm1'
     Import-Module $modulePath -Force
 }

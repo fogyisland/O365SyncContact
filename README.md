@@ -9,16 +9,24 @@
 **操作系统与 PowerShell**
 - Windows Server 2016 或更高(Windows 10 / 11 也能跑)
 - 已装 PowerShell 5.1(系统自带,可通过 `$PSVersionTable.PSVersion` 验证)
-- 以**管理员**身份运行 PowerShell 安装模块
+- **不需要管理员权限**(所有依赖模块已打包到 `./module/`,无需 `Install-Module`)
 
-**所需 PowerShell 模块**
+**所需 PowerShell 模块(已打包,无需安装)**
+项目根目录下有 `module/` 文件夹,内置:
+- `ExchangeOnlineManagement` 3.10.0(EXO V3: `Connect-` / `New-` / `Set-` / `Remove-MailContact` 等)
+- `ImportExcel` 7.8.10(可选,仅当 `SourceFile` 是 `.xlsx` 时用到)
+
+`Sync-MailContacts.ps1` 启动时自动把 `./module` 加到 `$env:PSModulePath` 的**最前面**(优先于系统模块),所以:
+- 不污染系统全局模块表
+- 不需要管理员权限
+- 部署到新机器:整个项目文件夹(含 `module/`)复制过去即可,免安装
+
+如需刷新到最新版本(以管理员或普通用户 PowerShell 执行):
 ```powershell
-# 主模块(Exchange Online 接入 + 联系人管理)
-Install-Module ExchangeOnlineManagement -Scope AllUsers
-
-# 可选:仅当 SourceFile 是 .xlsx 时才需要
-Install-Module ImportExcel -Scope AllUsers
+.\Bootstrap-Modules.ps1         # 默认:已存在则跳过
+.\Bootstrap-Modules.ps1 -Force  # 强制重新下载
 ```
+要求目标机器能访问 `powershellgallery.com`。
 
 **网络与权限**
 - 服务器能访问 `*.office365.com`(EXO cmdlet 走这个)

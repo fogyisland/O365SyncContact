@@ -4,6 +4,12 @@ param(
     [string]$DisplayNameTag = ''   # 空串 = 用 config.DisplayNameTag
 )
 
+# --- 优先使用 ./module/ 下的模块（不污染系统全局 PowerShell）---
+$localModulePath = Join-Path $PSScriptRoot 'module'
+if (Test-Path -LiteralPath $localModulePath) {
+    $env:PSModulePath = "$localModulePath$([IO.Path]::PathSeparator)$env:PSModulePath"
+}
+
 # --- 中文编码：控制台输出 ---
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 Set-StrictMode -Version Latest
