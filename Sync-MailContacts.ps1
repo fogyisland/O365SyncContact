@@ -65,8 +65,11 @@ catch {
     $err = $_.Exception.Message
     Log "严重错误: $err"
     try {
-        $body = "<html><body><h2 style='color:#c62828'>同步任务失败</h2><pre>$err</pre></body></html>"
-        Send-SyncReport -Config $Config -HtmlBody $body -Subject 'O365联系人同步 [失败]'
+        $failDiff = [pscustomobject]@{ ToCreate = @(); ToUpdate = @(); ToDelete = @() }
+        $failInvalid = @([pscustomobject]@{ Reason = $err })
+        $body = Format-SyncReport -Diff $failDiff -Invalid $failInvalid -Timestamp (Get-Date)
+        $failSubject = "O365联系人同步 [$tag] [失败]"
+        Send-SyncReport -Config $Config -HtmlBody $body -Subject $failSubject
     } catch { Log "告警邮件发送失败: $($_.Exception.Message)" }
     exit 1
 }

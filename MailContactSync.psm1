@@ -91,12 +91,12 @@ function Add-DisplayNameTag {
     if (-not $Contacts -or $Contacts.Count -eq 0) { return @() }
     $suffix = " $Tag"
     $result = New-Object System.Collections.Generic.List[object]
+    $getProp = {
+        param($Obj, $Name)
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($p) { "$($p.Value)" } else { '' }
+    }
     foreach ($c in $Contacts) {
-        $getProp = {
-            param($Obj, $Name)
-            $p = $Obj.PSObject.Properties[$Name]
-            if ($p) { "$($p.Value)" } else { '' }
-        }
         $name = & $getProp $c 'DisplayName'
         if ($name.EndsWith($suffix, [System.StringComparison]::Ordinal)) {
             $newName = $name
@@ -125,8 +125,8 @@ function Format-SyncReport {
         [object[]]$Invalid = @(),
         [datetime]$Timestamp = (Get-Date)
     )
-    function Enc([string]$s) { [System.Web.HttpUtility]::HtmlEncode($s) }
     Add-Type -AssemblyName System.Web -ErrorAction SilentlyContinue
+    function Enc([string]$s) { [System.Web.HttpUtility]::HtmlEncode($s) }
 
     $cCreate = $Diff.ToCreate.Count
     $cUpdate = $Diff.ToUpdate.Count
