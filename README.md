@@ -45,6 +45,7 @@ Install-Module ImportExcel -Scope AllUsers
 在要部署脚本的服务器上以**管理员**身份执行:
 
 ```powershell
+# 1) 生成证书(私钥存到 Cert:\LocalMachine\My)
 $cert = New-SelfSignedCertificate `
     -Subject "CN=O365ContactSync" `
     -CertStoreLocation "Cert:\LocalMachine\My" `
@@ -54,17 +55,33 @@ $cert = New-SelfSignedCertificate `
     -KeyAlgorithm RSA `
     -KeyLength 2048
 
-# 导出公钥(.cer)→ 上传到 Entra
+# 2) 导出公钥(.cer)→ 上传到 Entra(详见 §2.3)
 Export-Certificate -Cert $cert -FilePath .\O365ContactSync.cer
 
-# 记录指纹(去掉空格)
+# 3) 导出证书 + 私钥(.pfx)→ 备份/换机部署用
+#    密码会用于将来导入;请妥善记录(密码本 / 密钥保管库)
+$pfxPassword = Read-Host -AsSecureString -Prompt 'Set a PFX password (needed at import time)'
+Export-PfxCertificate -Cert $cert -FilePath .\O365ContactSync.pfx -Password $pfxPassword
+
+# 4) 记录指纹(去掉空格)→ 写入 config.psd1 的 CertificateThumbprint
 $thumb = ($cert.Thumbprint -replace '\s','')
 Write-Host "Thumbprint: $thumb"
+Write-Host "Thumbprint (no spaces): $thumb"
 ```
 
-记下输出的 **Thumbprint**(40 位十六进制),就是 `config.psd1` 的 `CertificateThumbprint`。
+记下输出的 **Thumbprint**(40 位十六进制),就是 `config.psd1` 的 `CertificateThumbprint`。**只要从同一个 PFX 导入,Thumbprint 在任何 Windows 机器上都保持不变** —— 不同机器之间迁移不需要改配置。
 
 > 私钥已自动存到 `Cert:\LocalMachine\My`,运行计划任务的服务账户必须有**读取**该证书私钥的权限(默认管理员和系统账户可以;其他服务账户见 §6.2)。
+
+**生成产物清单**(全部放在安全位置):
+
+| 文件 | 用途 | 保密性 |
+|---|---|---|
+| `O365ContactSync.cer` | 上传到 Entra 应用 → 证书和密码 | 公钥,可公开 |
+| `O365ContactSync.pfx` | 备份 / 部署到其他 Windows 服务器 | **保密**,含私钥 |
+| Thumbprint | 写入 `config.psd1` | 公开但要写准 |
+
+---
 
 ### 2.3 上传公钥到 Entra
 
@@ -92,7 +109,44 @@ Write-Host "Thumbprint: $thumb"
 
 ---
 
-## 3. 配置
+### 2.6 部署到其他 Windows 服务器
+
+把 `O365ContactSync.pfx` 拷到目标机器(用 `scp` / `Copy-Item` / U 盘均可,走安全通道),以**管理员**身份执行:
+
+```powershell
+# 1) 导入 PFX 到 LocalMachine\My
+$pfxPassword = Read-Host -AsSecureString -Prompt 'PFX password'
+Import-PfxCertificate `
+    -FilePath .\O365ContactSync.pfx `
+    -CertStoreLocation 'Cert:\LocalMachine\My' `
+    -Password $pfxPassword `
+    -Exportable   # 允许后续再导出(便于二次迁移)
+
+# 2) 确认导入成功,记录指纹(应与源机器一致)
+Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq 'CN=O365ContactSync' } | Format-List Subject, Thumbprint, NotAfter
+
+# 3) 授权服务账户读取私钥
+#    方式 A(GUI,推荐): certlm.msc → 找到指纹对应的证书
+#                                → 右键 → 所有任务 → 管理私钥
+#                                → 添加 → 输入服务账户名(如 CONTOSO\svc-o365sync)
+#                                → 勾选"读取" → 确定
+#    方式 B(PowerShell,完全脚本化):
+$thumb = '<40 位 Thumbprint,无空格>'
+$cert = Get-ChildItem "Cert:\LocalMachine\My\$thumb"
+$keyPath = $cert.PrivateKey.CspKeyContainerInfo.UniqueKeyContainerName
+# 容器目录通常在 C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys\
+# 用 icacls 给服务账户授权读取该目录下的对应文件
+$keyFile = Get-ChildItem 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys\' | Where-Object { $_.Name -eq $keyPath }
+icacls $keyFile.FullName /grant 'CONTOSO\svc-o365sync:(R)'
+```
+
+随后在该机器上正常部署本项目(`config.psd1` 的 `CertificateThumbprint` 字段**无需修改**,因为指纹不变)。
+
+**多机并行运行的限制**
+
+Entra 应用 + 同一份 `O365ContactSync.cer` 公钥允许多台机器上的同一个证书并发认证 —— 但通常这不必要,只在灾备/迁移过渡期使用。生产环境推荐一台机器 + 高可用计划任务。
+
+---
 
 ### 3.1 复制示例配置
 
