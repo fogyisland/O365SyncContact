@@ -778,7 +778,7 @@ git commit -m "feat: add Exchange apply functions with managed tag"
 
 **Interfaces:**
 - Consumes: Task 4 的 HTML 字符串 + 配置里的 SMTP 参数。
-- Produces: `Send-SyncReport -Config <hashtable> -HtmlBody <string> -Subject <string>` → 用 `Send-MailMessage` 发信，显式 UTF-8 `-Encoding`。凭据文件存在时 `Import-Clixml` 载入 `PSCredential`。
+- Produces: `Send-SyncReport -Config <hashtable> -HtmlBody <string> -Subject <string>` → 用 `Send-MailMessage` 发信，显式 UTF-8 三处编码：`Encoding` / `SubjectEncoding` / `BodyEncoding` 全部 = `[System.Text.Encoding]::UTF8`（PS 5.1 默认后两项是 ASCII，中文会乱码）。凭据文件存在时 `Import-Clixml` 载入 `PSCredential`。
 
 - [ ] **Step 1: 写失败测试（Mock Send-MailMessage）**
 
@@ -786,13 +786,37 @@ git commit -m "feat: add Exchange apply functions with managed tag"
 
 ```powershell
 Describe 'Send-SyncReport' {
-    BeforeAll { Mock -ModuleName MailContactSync Send-MailMessage { } }
+    BeforeAll {
+        # Send-MailMessage 是 PS 5.1 内置 cmdlet，但 stub 仍需声明参数块，
+        # 否则 Pester ParameterFilter 无法取值（与 Task 5 EXO stub 同根因）
+        function global:Send-MailMessage {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$SmtpServer,
+                [Parameter()][int]$Port,
+                [Parameter()][string]$From,
+                [Parameter()][string[]]$To,
+                [Parameter()][string]$Subject,
+                [Parameter()][string]$Body,
+                [Parameter()][switch]$BodyAsHtml,
+                [Parameter()][System.Text.Encoding]$Encoding,
+                [Parameter()][System.Text.Encoding]$SubjectEncoding,
+                [Parameter()][System.Text.Encoding]$BodyEncoding,
+                [Parameter()][switch]$UseSsl,
+                [Parameter()][pscredential]$Credential
+            )
+        }
+        Mock -ModuleName MailContactSync Send-MailMessage { }
+    }
     It 'sends UTF-8 mail with configured params' {
         $cfg = @{ SmtpServer='smtp.x.com'; SmtpPort=25; SmtpUseSsl=$false;
                   SmtpFrom='from@x.com'; SmtpTo=@('to@x.com'); SmtpCredentialPath='' }
         Send-SyncReport -Config $cfg -HtmlBody '<html>中文</html>' -Subject '同步报告'
         Should -Invoke -ModuleName MailContactSync Send-MailMessage -Times 1 -ParameterFilter {
-            $Encoding -eq ([System.Text.Encoding]::UTF8) -and $BodyAsHtml -eq $true
+            $Encoding -eq ([System.Text.Encoding]::UTF8) -and
+            $SubjectEncoding -eq ([System.Text.Encoding]::UTF8) -and
+            $BodyEncoding -eq ([System.Text.Encoding]::UTF8) -and
+            $BodyAsHtml -eq $true
         }
     }
 }
@@ -815,15 +839,18 @@ function Send-SyncReport {
         [Parameter(Mandatory)][string]$HtmlBody,
         [Parameter(Mandatory)][string]$Subject
     )
+    # 三处编码都显式 UTF8，否则 PS 5.1 默认 SubjectEncoding/BodyEncoding=ASCII 会让中文乱码
     $params = @{
-        SmtpServer  = $Config.SmtpServer
-        Port        = $Config.SmtpPort
-        From        = $Config.SmtpFrom
-        To          = $Config.SmtpTo
-        Subject     = $Subject
-        Body        = $HtmlBody
-        BodyAsHtml  = $true
-        Encoding    = [System.Text.Encoding]::UTF8
+        SmtpServer      = $Config.SmtpServer
+        Port            = $Config.SmtpPort
+        From            = $Config.SmtpFrom
+        To              = $Config.SmtpTo
+        Subject         = $Subject
+        Body            = $HtmlBody
+        BodyAsHtml      = $true
+        Encoding        = [System.Text.Encoding]::UTF8
+        SubjectEncoding = [System.Text.Encoding]::UTF8
+        BodyEncoding    = [System.Text.Encoding]::UTF8
     }
     if ($Config.SmtpUseSsl) { $params.UseSsl = $true }
     if ($Config.SmtpCredentialPath -and (Test-Path -LiteralPath $Config.SmtpCredentialPath)) {
