@@ -61,6 +61,27 @@ Describe 'Compare-ContactSets' {
     }
 }
 
+Describe 'Format-SyncReport' {
+    It 'renders colored sections and counts' {
+        $diff = [pscustomobject]@{
+            ToCreate = @([pscustomobject]@{ Email='a@x.com'; DisplayName='新增甲' })
+            ToUpdate = @([pscustomobject]@{ Desired=[pscustomobject]@{ Email='b@x.com'; DisplayName='乙' }; ChangedFields=@('Company') })
+            ToDelete = @([pscustomobject]@{ Email='c@x.com'; DisplayName='丙' })
+        }
+        $html = Format-SyncReport -Diff $diff -Invalid @() -Timestamp ([datetime]'2026-07-11T09:00:00')
+        $html | Should -Match '新增甲'
+        $html | Should -Match '#2e7d32'   # 绿
+        $html | Should -Match '#ef6c00'   # 橙
+        $html | Should -Match '#c62828'   # 红
+        $html | Should -Match 'Company'
+    }
+    It 'shows no-change notice when empty' {
+        $empty = [pscustomobject]@{ ToCreate=@(); ToUpdate=@(); ToDelete=@() }
+        $html = Format-SyncReport -Diff $empty -Invalid @() -Timestamp (Get-Date)
+        $html | Should -Match '本次无变更'
+    }
+}
+
 Describe 'Add-DisplayNameTag' {
     BeforeAll {
         $script:contacts = @(

@@ -118,4 +118,58 @@ function Add-DisplayNameTag {
     return $result.ToArray()
 }
 
+function Format-SyncReport {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Diff,
+        [object[]]$Invalid = @(),
+        [datetime]$Timestamp = (Get-Date)
+    )
+    function Enc([string]$s) { [System.Web.HttpUtility]::HtmlEncode($s) }
+    Add-Type -AssemblyName System.Web -ErrorAction SilentlyContinue
+
+    $cCreate = $Diff.ToCreate.Count
+    $cUpdate = $Diff.ToUpdate.Count
+    $cDelete = $Diff.ToDelete.Count
+    $cFail   = $Invalid.Count
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append("<html><body style='font-family:Segoe UI,Microsoft YaHei,sans-serif'>")
+    [void]$sb.Append("<h2>Office 365 邮件联系人同步报告</h2>")
+    [void]$sb.Append("<p>执行时间：$($Timestamp.ToString('yyyy-MM-dd HH:mm:ss'))</p>")
+    [void]$sb.Append("<p>汇总：<b style='color:#2e7d32'>新增 $cCreate</b> / <b style='color:#ef6c00'>修改 $cUpdate</b> / <b style='color:#c62828'>删除 $cDelete</b> / <b>失败 $cFail</b></p>")
+
+    if (($cCreate + $cUpdate + $cDelete) -eq 0) {
+        [void]$sb.Append("<p><i>本次无变更。</i></p>")
+    }
+
+    function Section($title, $color, $rowsHtml) {
+        if (-not $rowsHtml) { return '' }
+        "<h3 style='color:$color'>$title</h3><table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse'>$rowsHtml</table>"
+    }
+
+    if ($cCreate) {
+        $rows = "<tr><th>DisplayName</th><th>Email</th></tr>"
+        foreach ($c in $Diff.ToCreate) { $rows += "<tr><td>$(Enc $c.DisplayName)</td><td>$(Enc $c.Email)</td></tr>" }
+        [void]$sb.Append((Section '新增' '#2e7d32' $rows))
+    }
+    if ($cUpdate) {
+        $rows = "<tr><th>DisplayName</th><th>Email</th><th>改动字段</th></tr>"
+        foreach ($u in $Diff.ToUpdate) { $rows += "<tr><td>$(Enc $u.Desired.DisplayName)</td><td>$(Enc $u.Desired.Email)</td><td>$(Enc ($u.ChangedFields -join ', '))</td></tr>" }
+        [void]$sb.Append((Section '修改' '#ef6c00' $rows))
+    }
+    if ($cDelete) {
+        $rows = "<tr><th>DisplayName</th><th>Email</th></tr>"
+        foreach ($c in $Diff.ToDelete) { $rows += "<tr><td>$(Enc $c.DisplayName)</td><td>$(Enc $c.Email)</td></tr>" }
+        [void]$sb.Append((Section '删除' '#c62828' $rows))
+    }
+    if ($cFail) {
+        $rows = "<tr><th>原因</th></tr>"
+        foreach ($i in $Invalid) { $rows += "<tr><td>$(Enc $i.Reason)</td></tr>" }
+        [void]$sb.Append((Section '失败/跳过' '#616161' $rows))
+    }
+    [void]$sb.Append("</body></html>")
+    return $sb.ToString()
+}
+
 Export-ModuleMember -Function *-*
