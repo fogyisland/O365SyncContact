@@ -29,6 +29,7 @@
 ## 5. 源文件格式与中文
 - 支持 **CSV** 与 **Excel (.xlsx)**；按 `config.psd1` 中 `SourceFile` 的扩展名自动分派。
 - 列：Email, DisplayName, FirstName, LastName, Company, Department, Title, Phone, MobilePhone
+- 示例文件：`contacts.sample.csv`（CSV）、`contacts.sample.xlsx`（Excel）——可直接复制改名作为你的源文件。
 - CSV：**必须存为 UTF-8**（Excel："另存为" → "CSV UTF-8"）。否则中文乱码。
 - XLSX：表头行即列名；与 CSV 同样的列名；包含多张工作表时取第一张工作表（导入器默认行为）。
 
