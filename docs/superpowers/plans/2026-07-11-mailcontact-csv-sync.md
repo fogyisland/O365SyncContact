@@ -823,7 +823,10 @@ git commit -m "feat: add UTF-8 SMTP report sender and credential tool"
 
 **Interfaces:**
 - Consumes: 全部模块函数 + `config.psd1`。
-- Produces: 可执行入口。流程：设编码 → 读配置 → 连 EXO → 读 CSV → 拉托管联系人 → 比对 → 应用变更 → 写日志 → 发邮件 → 断开。顶层 try/catch 保证异常也尽力发告警邮件。
+- Produces: 可执行入口。流程：设编码 → 读配置 → 连 EXO → 读 CSV → 拉托管联系人 → 应用 DisplayName 标签（CLI 参数覆盖 config） → 比对 → 应用变更 → 写日志 → 发邮件 → 断开。顶层 try/catch 保证异常也尽力发告警邮件。
+- CLI 参数：
+  - `-ConfigPath <string>` — 配置 psd1 路径，默认脚本同目录 `config.psd1`
+  - `-DisplayNameTag <string>` — 覆盖 `config.DisplayNameTag` 的同名标签；用于其他场景切换不同业务标签（默认空串 = 用 config 值）。**取值约束**：必须以 `(` 开头、`)` 结尾（含括号本身），否则报错退出。空串 = 用 config。
 
 - [ ] **Step 1: 写主脚本**
 
@@ -831,7 +834,10 @@ git commit -m "feat: add UTF-8 SMTP report sender and credential tool"
 
 ```powershell
 [CmdletBinding()]
-param([string]$ConfigPath = (Join-Path $PSScriptRoot 'config.psd1'))
+param(
+    [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.psd1'),
+    [string]$DisplayNameTag = ''   # 空串 = 用 config.DisplayNameTag
+)
 
 # --- 中文编码：控制台输出 ---
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
@@ -850,6 +856,17 @@ function Log([string]$m) {
     $line | Out-File -LiteralPath $logFile -Append -Encoding UTF8
 }
 
+# --- DisplayNameTag：CLI 覆盖 config；校验括号 ---
+if ([string]::IsNullOrEmpty($DisplayNameTag)) {
+    $tag = [string]$Config.DisplayNameTag
+} else {
+    $tag = $DisplayNameTag
+}
+if ($tag.Length -lt 2 -or -not $tag.StartsWith('(') -or -not $tag.EndsWith(')')) {
+    throw "DisplayNameTag '$tag' 必须以 '(' 开头、')' 结尾（含括号），例如 '(coremail)' / '(sync)'"
+}
+Log "DisplayName 标签: $tag"
+
 $connected = $false
 try {
     Log "连接 Exchange Online ..."
@@ -861,10 +878,13 @@ try {
     $csv = Import-ContactCsv -Path $Config.CsvPath
     Log "CSV 有效 $($csv.Valid.Count) 行，无效 $($csv.Invalid.Count) 行"
 
+    Log "应用 DisplayName 标签 '$tag' ..."
+    $tagged = Add-DisplayNameTag -Contacts $csv.Valid -Tag $tag
+
     Log "拉取托管联系人 (CustomAttribute2='$($Config.ManagedTag)') ..."
     $existing = Get-ManagedContacts -ManagedTag $Config.ManagedTag
 
-    $diff = Compare-ContactSets -Desired $csv.Valid -Existing $existing
+    $diff = Compare-ContactSets -Desired $tagged -Existing $existing
     Log "比对结果：新增 $($diff.ToCreate.Count) / 修改 $($diff.ToUpdate.Count) / 删除 $($diff.ToDelete.Count)"
 
     $apply = Invoke-ContactChanges -Diff $diff -ManagedTag $Config.ManagedTag
@@ -872,7 +892,7 @@ try {
     Log "执行完成，失败/跳过 $($allInvalid.Count) 项"
 
     $html = Format-SyncReport -Diff $diff -Invalid $allInvalid -Timestamp (Get-Date)
-    $subject = "O365联系人同步 新增$($diff.ToCreate.Count)/改$($diff.ToUpdate.Count)/删$($diff.ToDelete.Count)/败$($allInvalid.Count)"
+    $subject = "O365联系人同步 [$tag] 新增$($diff.ToCreate.Count)/改$($diff.ToUpdate.Count)/删$($diff.ToDelete.Count)/败$($allInvalid.Count)"
     Send-SyncReport -Config $Config -HtmlBody $html -Subject $subject
     Log "报告邮件已发送"
 }
