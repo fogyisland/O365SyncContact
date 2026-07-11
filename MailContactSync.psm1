@@ -236,4 +236,28 @@ function Invoke-ContactChanges {
     return @{ Failed = $failed.ToArray() }
 }
 
+function Send-SyncReport {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Config,
+        [Parameter(Mandatory)][string]$HtmlBody,
+        [Parameter(Mandatory)][string]$Subject
+    )
+    $params = @{
+        SmtpServer  = $Config.SmtpServer
+        Port        = $Config.SmtpPort
+        From        = $Config.SmtpFrom
+        To          = $Config.SmtpTo
+        Subject     = $Subject
+        Body        = $HtmlBody
+        BodyAsHtml  = $true
+        Encoding    = [System.Text.Encoding]::UTF8
+    }
+    if ($Config.SmtpUseSsl) { $params.UseSsl = $true }
+    if ($Config.SmtpCredentialPath -and (Test-Path -LiteralPath $Config.SmtpCredentialPath)) {
+        $params.Credential = Import-Clixml -LiteralPath $Config.SmtpCredentialPath
+    }
+    Send-MailMessage @params
+}
+
 Export-ModuleMember -Function *-*

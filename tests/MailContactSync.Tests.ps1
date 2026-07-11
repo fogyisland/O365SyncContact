@@ -9,6 +9,18 @@ Describe 'Module loads' {
     }
 }
 
+Describe 'Send-SyncReport' {
+    BeforeAll { Mock -ModuleName MailContactSync Send-MailMessage { } }
+    It 'sends UTF-8 mail with configured params' {
+        $cfg = @{ SmtpServer='smtp.x.com'; SmtpPort=25; SmtpUseSsl=$false;
+                  SmtpFrom='from@x.com'; SmtpTo=@('to@x.com'); SmtpCredentialPath='' }
+        Send-SyncReport -Config $cfg -HtmlBody '<html>中文</html>' -Subject '同步报告'
+        Should -Invoke -ModuleName MailContactSync Send-MailMessage -Times 1 -ParameterFilter {
+            $Encoding -eq ([System.Text.Encoding]::UTF8) -and $BodyAsHtml -eq $true
+        }
+    }
+}
+
 Describe 'Import-ContactCsv' {
     BeforeAll {
         $tmp = Join-Path $TestDrive 'c.csv'
