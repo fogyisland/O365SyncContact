@@ -1,67 +1,379 @@
-﻿# Office 365 邮件联系人同步（CSV / Excel）
+﻿# Office 365 邮件联系人同步(CSV / Excel)
 
-把一个 CSV 文件或 Excel (.xlsx) 中的联系人镜像同步到 Exchange Online（作为邮件联系人 / MailContact），并通过 SMTP 发送彩色 HTML 同步报告。
+把一个 CSV 文件或 Excel (.xlsx) 中的联系人镜像同步到 Exchange Online(作为邮件联系人 / MailContact),并通过 SMTP 发送彩色 HTML 同步报告。
+
+---
 
 ## 1. 前置条件
-- Windows Server，已装 PowerShell 5.1+
-- 安装模块：`Install-Module ExchangeOnlineManagement -Scope AllUsers`
-- 若使用 Excel (.xlsx) 源文件，再安装：`Install-Module ImportExcel -Scope AllUsers`
 
-## 2. Entra ID 应用注册（App-only 证书认证）
-1. Entra 门户 → 应用注册 → 新注册，记下 Application (client) ID。
-2. 生成自签名证书并上传公钥：
-   ```powershell
-   $c = New-SelfSignedCertificate -Subject "CN=O365ContactSync" -CertStoreLocation "Cert:\LocalMachine\My" -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2)
-   Export-Certificate -Cert $c -FilePath .\O365ContactSync.cer   # 上传此 .cer 到应用"证书和密码"
-   $c.Thumbprint   # 记入 config.psd1
-   ```
-3. API 权限 → 添加 `Office 365 Exchange Online` → 应用权限 `Exchange.ManageAsApp` → 授予管理员同意。
-4. 将应用分配 Exchange 角色（如"收件人管理员"）：Exchange 管理中心 → 角色 → 管理员角色。
+**操作系统与 PowerShell**
+- Windows Server 2016 或更高(Windows 10 / 11 也能跑)
+- 已装 PowerShell 5.1(系统自带,可通过 `$PSVersionTable.PSVersion` 验证)
+- 以**管理员**身份运行 PowerShell 安装模块
 
-## 3. 配置
-复制 `config.sample.psd1` 为 `config.psd1`，填入 AppId、证书指纹、组织域、源文件路径、日志路径、SMTP 参数。
+**所需 PowerShell 模块**
+```powershell
+# 主模块(Exchange Online 接入 + 联系人管理)
+Install-Module ExchangeOnlineManagement -Scope AllUsers
 
-## 4. SMTP
-- 内部中继：填 `SmtpServer`/`SmtpPort`，`SmtpCredentialPath` 留空。
-- O365 SMTP AUTH（`smtp.office365.com:587`，`SmtpUseSsl=$true`）：先为发件邮箱开启 SMTP AUTH，再用服务账户执行
-  `./New-SmtpCredential.ps1 -OutPath D:\ToolDevelop\Office365Sync\smtp.cred` 生成凭据，路径填入 `SmtpCredentialPath`。
+# 可选:仅当 SourceFile 是 .xlsx 时才需要
+Install-Module ImportExcel -Scope AllUsers
+```
 
-## 5. 源文件格式与中文
-- 支持 **CSV** 与 **Excel (.xlsx)**；按 `config.psd1` 中 `SourceFile` 的扩展名自动分派。
-- 列：Email, DisplayName, FirstName, LastName, Company, Department, Title, Phone, MobilePhone
-- 示例文件：`contacts.sample.csv`（CSV）、`contacts.sample.xlsx`（Excel）——可直接复制改名作为你的源文件。
-- CSV：**必须存为 UTF-8**（Excel："另存为" → "CSV UTF-8"）。否则中文乱码。
-- XLSX：表头行即列名；与 CSV 同样的列名；包含多张工作表时取第一张工作表（导入器默认行为）。
+**网络与权限**
+- 服务器能访问 `*.office365.com`(EXO cmdlet 走这个)
+- 服务器能访问 SMTP 服务器(25 端口或 587/465 取决于配置)
+- 一个 Entra ID 管理员账号(用于一次性注册应用)
 
-## 6. 计划任务
-- 程序：`powershell.exe`
-- 参数：`-NoProfile -ExecutionPolicy Bypass -File "D:\ToolDevelop\Office365Sync\Sync-MailContacts.ps1"`
-- 以安装了证书且能解密 SMTP 凭据的**同一服务账户**运行。
+---
 
-## 7. 首次试运行
-先用一个只含 1-2 行的 CSV/XLSX 跑一次，检查 GAL 与收到的报告邮件，确认无误再放全量。
+## 2. Entra ID 应用注册(App-only 证书认证)
 
-## 8. 多场景标签（DisplayNameTag）
+> 整段一次完成。每步都要记下结果。
 
-每个被同步的联系人在 Exchange 中都会带有 `CustomAttribute2 = CSVSync` 标记和形如 `张三 (coremail)` 的 DisplayName 标记（来源 `config.psd1` 中的 `DisplayNameTag`）。当同一份 CSV 需在多套场景下分别同步（例如正式业务标记 `(coremail)`、灰度同步标记 `(sync)`、测试环境标记 `(test)`），可用 `-DisplayNameTag` 参数临时覆盖：
+### 2.1 创建应用并获取 AppId
+
+1. 打开 [Entra 管理中心](https://entra.microsoft.com) → **应用注册** → **新注册**
+2. 名称:`O365ContactSync`(任意)
+3. 受支持的帐户类型:**仅此组织目录中的帐户**
+4. 重定向 URI:留空
+5. 点 **注册**
+6. 在 **概述** 页记下 **应用程序(客户端) ID**——就是 `config.psd1` 的 `AppId`
+
+### 2.2 生成自签名证书(含私钥)
+
+在要部署脚本的服务器上以**管理员**身份执行:
 
 ```powershell
-# 默认：读 config.psd1 中的 DisplayNameTag（默认 (coremail)）
+$cert = New-SelfSignedCertificate `
+    -Subject "CN=O365ContactSync" `
+    -CertStoreLocation "Cert:\LocalMachine\My" `
+    -KeyExportPolicy Exportable `
+    -NotAfter (Get-Date).AddYears(2) `
+    -KeyUsage DigitalSignature `
+    -KeyAlgorithm RSA `
+    -KeyLength 2048
+
+# 导出公钥(.cer)→ 上传到 Entra
+Export-Certificate -Cert $cert -FilePath .\O365ContactSync.cer
+
+# 记录指纹(去掉空格)
+$thumb = ($cert.Thumbprint -replace '\s','')
+Write-Host "Thumbprint: $thumb"
+```
+
+记下输出的 **Thumbprint**(40 位十六进制),就是 `config.psd1` 的 `CertificateThumbprint`。
+
+> 私钥已自动存到 `Cert:\LocalMachine\My`,运行计划任务的服务账户必须有**读取**该证书私钥的权限(默认管理员和系统账户可以;其他服务账户见 §6.2)。
+
+### 2.3 上传公钥到 Entra
+
+回到 Entra 门户 → 你的应用 → **证书和密码** → **证书** → **上传证书** → 选择上一步导出的 `O365ContactSync.cer`。
+
+### 2.4 授予 API 权限
+
+应用页面 → **API 权限** → **添加权限** → 选 **Office 365 Exchange Online**(若列表中有):
+
+- **应用程序权限** → 勾选 `Exchange.ManageAsApp` → **添加权限**
+
+如果列表中没有 "Office 365 Exchange Online",用 **Microsoft Graph** 兜底:
+
+- **应用程序权限** → 勾选 `Organization.Read.All`(足够覆盖 MailContact 的读写)
+
+点 **为 [你的组织] 授予管理员同意**,状态会从 `notGranted` 变成 `granted`。
+
+### 2.5 给应用分配 Exchange 角色
+
+1. 打开 [Exchange 管理中心](https://admin.exchange.microsoft.com) → **角色** → **管理员角色**
+2. 新建角色(或编辑现有 `Recipient Administrators`):
+   - 名称:`O365 Contact Sync`
+   - 权限:`Mail Recipients`、`Recipient Policies`(通常已默认勾选)
+   - **成员**:点 **+** → 选择刚注册的应用 `O365ContactSync` → **保存**
+
+---
+
+## 3. 配置
+
+### 3.1 复制示例配置
+
+```powershell
+Copy-Item .\config.sample.psd1 .\config.psd1
+```
+
+### 3.2 编辑 `config.psd1`
+
+用 VS Code / PowerShell ISE 打开 `config.psd1`,填入以下字段:
+
+| 字段 | 示例值 | 说明 |
+|---|---|---|
+| `AppId` | `11111111-2222-3333-4444-555555555555` | §2.1 的 Application (client) ID |
+| `CertificateThumbprint` | `ABCDEF0123456789...`(40 位) | §2.2 输出的 Thumbprint,去掉空格 |
+| `Organization` | `contoso.onmicrosoft.com` | 你的 Microsoft 365 租户域 |
+| `SourceFile` | `D:\ToolDevelop\Office365Sync\contacts.csv` | 完整路径,支持 .csv 和 .xlsx |
+| `LogPath` | `D:\ToolDevelop\Office365Sync\logs` | 脚本会自动创建 |
+| `ManagedTag` | `CSVSync` | 写到 `CustomAttribute2`,**不要改**除非你知道在做什么 |
+| `DisplayNameTag` | `(coremail)` | 默认同步标签;CLI 可覆盖 |
+| `SmtpServer` | `smtp.contoso.com` | 内部中继或 `smtp.office365.com` |
+| `SmtpPort` | `25` 或 `587` | 587 用于 O365 SMTP AUTH |
+| `SmtpUseSsl` | `$false` 或 `$true` | 587 通常要 SSL |
+| `SmtpFrom` | `o365sync@contoso.com` | 发件邮箱 |
+| `SmtpTo` | `@('admin@contoso.com')` | 收件人列表 |
+| `SmtpCredentialPath` | `''` 或路径 | 留空 = 内部中继;填 DPAPI 凭据文件 |
+
+---
+
+## 4. SMTP 配置
+
+### 4.1 路径 A:内部中继(无需凭据)
+
+`config.psd1`:
+```powershell
+SmtpServer         = 'smtp.contoso.com'
+SmtpPort           = 25
+SmtpUseSsl         = $false
+SmtpCredentialPath = ''   # 留空
+```
+
+确保中继服务器允许部署服务器 IP 无认证中继。
+
+### 4.2 路径 B:Office 365 SMTP AUTH
+
+**第一步:开启发件邮箱的 SMTP AUTH**
+
+1. Exchange 管理中心 → **收件人** → **邮箱** → 找到 `o365sync@contoso.com` → 编辑
+2. **邮件功能** → **邮件流设置** → **查看** → **已禁用** 改成 **已启用** → **保存**
+   (默认是禁用的;启用后约 5 分钟生效)
+
+**第二步:生成 DPAPI 加密凭据**
+
+必须以**运行计划任务的同一服务账户**身份执行:
+```powershell
+.\New-SmtpCredential.ps1 -OutPath D:\ToolDevelop\Office365Sync\smtp.cred
+```
+
+会弹窗要求输入 `o365sync@contoso.com` 的密码。凭据以 DPAPI 加密(同 Windows 用户才能解密),写入 `smtp.cred`。
+
+`config.psd1`:
+```powershell
+SmtpServer         = 'smtp.office365.com'
+SmtpPort           = 587
+SmtpUseSsl         = $true
+SmtpCredentialPath = 'D:\ToolDevelop\Office365Sync\smtp.cred'
+```
+
+---
+
+## 5. 源文件格式
+
+支持 **CSV** 与 **Excel (.xlsx)**,按 `config.psd1` 的 `SourceFile` 扩展名自动分派。
+
+### 5.1 列定义(必填)
+
+| 列名 | 必填 | 校验 |
+|---|---|---|
+| `Email` | 是 | 格式 `xxx@xxx.xxx`;小写、去空格 |
+| `DisplayName` | 是 | 非空;脚本会追加 `(tag)` |
+| `FirstName` | 否 | 可空 |
+| `LastName` | 否 | 可空 |
+| `Company` | 否 | 可空 |
+| `Department` | 否 | 可空 |
+| `Title` | 否 | 可空 |
+| `Phone` | 否 | 可空 |
+| `MobilePhone` | 否 | 可空 |
+
+### 5.2 示例文件
+
+仓库已带:
+- `contacts.sample.csv`(6 行,CSV 格式)
+- `contacts.sample.xlsx`(6 行 + 表头样式,Excel 格式)
+
+直接复制改名作为你的源文件:
+```powershell
+Copy-Item .\contacts.sample.csv .\contacts.csv
+# 或
+Copy-Item .\contacts.sample.xlsx .\contacts.xlsx
+```
+
+### 5.3 中文编码
+
+- **CSV**:必须存为 **UTF-8**(Excel 另存为 → "CSV UTF-8 (逗号分隔)(*.csv)"),否则中文乱码
+- **XLSX**:直接是 UTF-8 存储,无需额外处理
+
+### 5.4 多工作表 XLSX
+
+脚本只读取**第一个工作表**。如果你的 .xlsx 有多张工作表,把要同步的那张移到第一个。
+
+---
+
+## 6. 计划任务
+
+### 6.1 安装目录
+
+把整个项目文件夹(包含所有 .ps1 / .psm1 / .psd1 / `contacts.sample.*`)放到目标位置,例:
+```
+D:\ToolDevelop\Office365Sync\Sync-MailContacts.ps1
+D:\ToolDevelop\Office365Sync\MailContactSync.psm1
+D:\ToolDevelop\Office365Sync\config.psd1
+D:\ToolDevelop\Office365Sync\contacts.csv
+D:\ToolDevelop\Office365Sync\smtp.cred   # 可选
+D:\ToolDevelop\Office365Sync\logs\      # 自动创建
+```
+
+### 6.2 服务账户与证书私钥权限
+
+计划任务用哪个服务账户,该账户必须有:
+- **读取** `Cert:\LocalMachine\My\<thumbprint>` 的私钥
+- 读取 `config.psd1`、`contacts.*`、`smtp.cred` 的权限
+- 写入 `logs\` 目录的权限
+
+**简化方案**:用 **SYSTEM** 账户跑计划任务,默认就能读 LocalMachine 证书;但 `smtp.cred`(DPAPI 加密)解不开,因为 DPAPI 按用户隔离。
+**生产推荐**:用 **gMSA(Group Managed Service Account)** 或专用服务账户,证书放 `LocalMachine\My`,凭据放文件共享并 ACL 限制。
+
+### 6.3 创建计划任务(PowerShell)
+
+```powershell
+$action = New-ScheduledTaskAction `
+    -Execute 'powershell.exe' `
+    -Argument '-NoProfile -ExecutionPolicy Bypass -File "D:\ToolDevelop\Office365Sync\Sync-MailContacts.ps1"'
+
+$trigger = New-ScheduledTaskTrigger -Daily -At '02:00'
+
+$principal = New-ScheduledTaskPrincipal `
+    -UserId 'CONTOSO\svc-o365sync' `
+    -LogonType Password `
+    -RunLevel Highest
+
+$settings = New-ScheduledTaskSettingsSet `
+    -StartWhenAvailable `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 10)
+
+Register-ScheduledTask `
+    -TaskName 'O365 MailContact Sync' `
+    -Action $action `
+    -Trigger $trigger `
+    -Principal $principal `
+    -Settings $settings `
+    -Description 'Mirror local contacts to Exchange Online mail contacts'
+```
+
+> 多场景用法:在 `-Argument` 末尾加 `-DisplayNameTag '(sync)'` 即可切换同步标签。
+
+---
+
+## 7. 首次试运行
+
+### 7.1 准备小批量测试数据
+
+做一个只含 1-2 行的 `contacts.csv` 或 `contacts.xlsx`,例如:
+```csv
+Email,DisplayName,FirstName,LastName,Company,Department,Title,Phone,MobilePhone
+test.user@example.com,Test User,Test,User,Test Corp,QA,Engineer,010-00000000,13800000000
+```
+
+更新 `config.psd1` 里的 `SourceFile` 指向这个测试文件。
+
+### 7.2 手动执行一次
+
+```powershell
+cd D:\ToolDevelop\Office365Sync
+.\Sync-MailContacts.ps1
+```
+
+预期:
+1. 控制台输出同步进度(带时间戳)
+2. `logs\sync-<时间戳>.log` 有完整日志
+3. 收件箱收到一封 HTML 邮件(绿/橙/红配色)
+
+### 7.3 在 EAC 验证
+
+打开 [Exchange 管理中心](https://admin.exchange.com) → **收件人** → **联系人**,应该能看到 `Test User`:
+- DisplayName: `Test User (coremail)`
+- CustomAttribute2: `CSVSync`
+- 外部电子邮件地址:`test.user@example.com`
+
+### 7.4 切到全量
+
+测试通过后,把 `SourceFile` 改回正式文件,重新跑一次即可。
+
+---
+
+## 8. 多场景标签(DisplayNameTag)
+
+每个被同步的联系人在 Exchange 中都会带 `CustomAttribute2 = CSVSync` 标记和形如 `张三 (coremail)` 的 DisplayName 标记。同一份 CSV 需在多套场景下分别同步时,用 `-DisplayNameTag` 参数临时覆盖:
+
+```powershell
+# 默认:读 config.psd1 的 DisplayNameTag(默认 (coremail))
 powershell .\Sync-MailContacts.ps1
 
-# 灰度同步：用 (sync) 标签同步同一份 CSV
+# 灰度:用 (sync) 标签
 powershell .\Sync-MailContacts.ps1 -DisplayNameTag '(sync)'
 
-# 测试环境：用 (test) 标签
+# 测试环境:用 (test) 标签
 powershell .\Sync-MailContacts.ps1 -DisplayNameTag '(test)'
 ```
 
-约束：
+约束:
+- 标签必须以 `(` 开头、`)` 结尾(**含括号**),例如 `(coremail)`、`(sync)`、`(test)`。未带括号或空字符串会**直接抛错**,不会回退到默认值
+- 标签追加是**幂等**的:若 DisplayName 已以 `(tag)` 结尾,不会重复追加
+- 计划任务中如需固定场景,直接把 `-DisplayNameTag '(sync)'` 加到计划任务的 `-Argument` 里
 
-- 标签必须以 `(` 开头、`)` 结尾（含括号），例如 `(coremail)`、`(sync)`、`(test)`。未带括号或空字符串会直接抛错，不会回退到默认值。
-- 标签追加是**幂等**的：若 DisplayName 已以 `(tag)` 结尾，不会重复追加；CSV 里手动写过的 `(tag)` 也会被规范化。
-- 计划任务中如需固定场景，直接把 `-DisplayNameTag '(sync)'` 加到计划任务参数里即可。
+---
 
 ## 9. 安全说明
-- 完全镜像同步：源文件中缺失、但带 `CustomAttribute2=CSVSync` 标记的联系人会被删除。
-- 脚本绝不触碰无该标记的联系人。请勿手动给非托管联系人打此标记。
+
+- **完全镜像同步**:源文件中缺失、但带 `CustomAttribute2=CSVSync` 标记的联系人会被删除。
+- 脚本**绝不**触碰无该标记的联系人。请勿手动给非托管联系人打此标记。
+- `smtp.cred` 是 DPAPI 加密,**只有创建它的 Windows 账户能解密**。换账户或换机器要重新生成。
+- 备份建议:每次全量同步前,把 `contacts.csv` 留一份时间戳备份(计划任务的 pre-action 脚本里加一行 `Copy-Item` 即可)。
+
+---
+
+## 10. 故障排查
+
+| 症状 | 可能原因 | 解决 |
+|---|---|---|
+| 收件箱没收到报告邮件 | SMTP 凭据过期 / 端口被防火墙挡 / `SmtpTo` 为空 | 看 `logs\sync-*.log`;`telnet SmtpServer SmtpPort` 验证连通性 |
+| 中文乱码(邮件或日志) | 编码不是 UTF-8 | CSV 必须 UTF-8;脚本本身用 UTF-8 BOM 保存(已带 BOM) |
+| `Import-ContactFile` 报 `源文件不存在` | 路径打错 / 服务账户无权读 | `Test-Path <Path>` 用服务账户身份验证 |
+| Excel 报 `未找到 ImportExcel 模块` | 没装模块 | `Install-Module ImportExcel -Scope AllUsers` |
+| EXO 报 `AccessDenied` | 应用没被授予 Exchange 角色 | 回 §2.5 |
+| EXO 报 `certificate not found` | 证书私钥服务账户读不到 | 回 §6.2;或用 SYSTEM 账户(但 `smtp.cred` 解不开) |
+| `DisplayNameTag 必须以 '(' 开头` | CLI 参数没带括号 | `-DisplayNameTag '(sync)'` 不是 `-DisplayNameTag sync` |
+
+日志保留在 `logs\sync-<yyyyMMdd-HHmmss>.log`,文件不会自动清理,按需归档。
+
+---
+
+## 11. 卸载 / 清理
+
+### 11.1 删除所有托管联系人
+
+```powershell
+# 1. 把 SourceFile 改成空文件(只剩表头)
+# 2. 再跑一次脚本:所有带 CustomAttribute2=CSVSync 的联系人会被镜像删除
+'Email,DisplayName,FirstName,LastName,Company,Department,Title,Phone,MobilePhone' | Out-File -Encoding utf8 empty.csv
+# 改 config.psd1 的 SourceFile = '...empty.csv',再跑脚本
+```
+
+### 11.2 移除计划任务
+
+```powershell
+Unregister-ScheduledTask -TaskName 'O365 MailContact Sync' -Confirm:$false
+```
+
+### 11.3 删除 Entra 应用与证书
+
+Entra 管理中心 → 应用注册 → 选 `O365ContactSync` → 删除。
+
+服务器上:
+```powershell
+Remove-Item "Cert:\LocalMachine\My\<thumbprint>"
+```
+
+### 11.4 删除 DPAPI 凭据
+
+直接删文件:
+```powershell
+Remove-Item .\smtp.cred
+```
