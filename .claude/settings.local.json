@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//Users/dev/**)",
+      "Bash(command -v pwsh)",
+      "Bash(pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString\\(\\)')",
+      "Bash(command -v powershell)",
+      "Bash(powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString\\(\\)')",
+      "Bash(pwsh *)",
+      "Bash(powershell *)",
+      "Bash(git init *)",
+      "Bash(git symbolic-ref *)",
+      "Bash(git add *)",
+      "Bash(git -c user.name='dev' -c user.email='dev@local' commit -q -m \"chore: initial commit with design and plan\")"
+    ]
+  }
+}

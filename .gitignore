@@ -1,0 +1,4 @@
+logs/
+*.cred
+config.psd1
+.superpowers/
