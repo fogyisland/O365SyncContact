@@ -615,7 +615,51 @@ git commit -m "feat: add colored HTML sync report"
 ```powershell
 Describe 'Invoke-ContactChanges' {
     BeforeAll {
-        # 在模块作用域内 Mock Exchange cmdlet
+        # EXO cmdlet 在测试环境不存在 → 用 stub 占位（必须在 Mock 之前）
+        # stub 必须声明参数块，否则 Pester 无法捕获参数用于 ParameterFilter
+        function global:New-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Name,
+                [Parameter()][string]$DisplayName,
+                [Parameter()][string]$ExternalEmailAddress,
+                [Parameter()][string]$FirstName,
+                [Parameter()][string]$LastName
+            )
+        }
+        function global:Set-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][string]$CustomAttribute2,
+                [Parameter()][string]$DisplayName
+            )
+        }
+        function global:Set-Contact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][string]$FirstName,
+                [Parameter()][string]$LastName,
+                [Parameter()][string]$Company,
+                [Parameter()][string]$Department,
+                [Parameter()][string]$Title,
+                [Parameter()][string]$Phone,
+                [Parameter()][string]$MobilePhone
+            )
+        }
+        function global:Remove-MailContact {
+            [CmdletBinding()]
+            param([Parameter()][string]$Identity, [switch]$Confirm)
+        }
+        function global:Get-MailContact {
+            [CmdletBinding()]
+            param([Parameter()][string]$Filter, [Parameter()][int]$ResultSize)
+        }
+        function global:Get-Contact {
+            [CmdletBinding()]
+            param([Parameter()][string]$Identity)
+        }
         Mock -ModuleName MailContactSync New-MailContact { }
         Mock -ModuleName MailContactSync Set-MailContact { }
         Mock -ModuleName MailContactSync Set-Contact { }
@@ -629,7 +673,7 @@ Describe 'Invoke-ContactChanges' {
         }
         $res = Invoke-ContactChanges -Diff $diff -ManagedTag 'CSVSync'
         Should -Invoke -ModuleName MailContactSync New-MailContact -Times 1
-        Should -Invoke -ModuleName MailContactSync Set-MailContact -Times 1 -ParameterFilter { $CustomAttribute2 -eq 'CSVSync' -or $true }
+        Should -Invoke -ModuleName MailContactSync Set-MailContact -Times 1 -ParameterFilter { $CustomAttribute2 -eq 'CSVSync' }
         Should -Invoke -ModuleName MailContactSync Remove-MailContact -Times 1
         $res.Failed.Count | Should -Be 0
     }
