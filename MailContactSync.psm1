@@ -40,4 +40,46 @@ function Import-ContactCsv {
     return @{ Valid = $valid.ToArray(); Invalid = $invalid.ToArray() }
 }
 
+function Compare-ContactSets {
+    [CmdletBinding()]
+    param(
+        [object[]]$Desired = @(),
+        [object[]]$Existing = @()
+    )
+    $fields = 'DisplayName','FirstName','LastName','Company','Department','Title','Phone','MobilePhone'
+    $existingMap = @{}
+    foreach ($e in $Existing) { $existingMap[$e.Email] = $e }
+    $desiredMap = @{}
+    foreach ($d in $Desired) { $desiredMap[$d.Email] = $d }
+
+    $toCreate = New-Object System.Collections.Generic.List[object]
+    $toUpdate = New-Object System.Collections.Generic.List[object]
+    $toDelete = New-Object System.Collections.Generic.List[object]
+
+    foreach ($d in $Desired) {
+        if (-not $existingMap.ContainsKey($d.Email)) {
+            $toCreate.Add($d)
+        } else {
+            $ex = $existingMap[$d.Email]
+            $changed = New-Object System.Collections.Generic.List[string]
+            foreach ($f in $fields) {
+                $dv = ("$($d.$f)").Trim()
+                $ev = ("$($ex.$f)").Trim()
+                if ($dv -ne $ev) { $changed.Add($f) }
+            }
+            if ($changed.Count -gt 0) {
+                $toUpdate.Add([pscustomobject]@{ Desired = $d; ChangedFields = $changed.ToArray() })
+            }
+        }
+    }
+    foreach ($e in $Existing) {
+        if (-not $desiredMap.ContainsKey($e.Email)) { $toDelete.Add($e) }
+    }
+    return [pscustomobject]@{
+        ToCreate = $toCreate.ToArray()
+        ToUpdate = $toUpdate.ToArray()
+        ToDelete = $toDelete.ToArray()
+    }
+}
+
 Export-ModuleMember -Function *-*
