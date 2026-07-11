@@ -39,12 +39,12 @@ try {
         -Organization $Config.Organization -ShowBanner:$false
     $connected = $true
 
-    Log "读取 CSV: $($Config.CsvPath)"
-    $csv = Import-ContactCsv -Path $Config.CsvPath
-    Log "CSV 有效 $($csv.Valid.Count) 行，无效 $($csv.Invalid.Count) 行"
+    Log "读取源文件: $($Config.SourceFile)"
+    $source = Import-ContactFile -Path $Config.SourceFile
+    Log "源文件有效 $($source.Valid.Count) 行，无效 $($source.Invalid.Count) 行"
 
     Log "应用 DisplayName 标签 '$tag' ..."
-    $tagged = Add-DisplayNameTag -Contacts $csv.Valid -Tag $tag
+    $tagged = Add-DisplayNameTag -Contacts $source.Valid -Tag $tag
 
     Log "拉取托管联系人 (CustomAttribute2='$($Config.ManagedTag)') ..."
     $existing = Get-ManagedContacts -ManagedTag $Config.ManagedTag
@@ -53,7 +53,7 @@ try {
     Log "比对结果：新增 $($diff.ToCreate.Count) / 修改 $($diff.ToUpdate.Count) / 删除 $($diff.ToDelete.Count)"
 
     $apply = Invoke-ContactChanges -Diff $diff -ManagedTag $Config.ManagedTag
-    $allInvalid = @($csv.Invalid) + @($apply.Failed)
+    $allInvalid = @($source.Invalid) + @($apply.Failed)
     Log "执行完成，失败/跳过 $($allInvalid.Count) 项"
 
     $html = Format-SyncReport -Diff $diff -Invalid $allInvalid -Timestamp (Get-Date)

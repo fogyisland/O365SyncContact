@@ -1,14 +1,29 @@
 ﻿# MailContactSync.psm1 — Office 365 邮件联系人同步逻辑
 Set-StrictMode -Version Latest
 
-function Import-ContactCsv {
+function Import-ContactFile {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
 
     if (-not (Test-Path -LiteralPath $Path)) {
-        throw "CSV 文件不存在: $Path"
+        throw "源文件不存在: $Path"
     }
-    $rows = Import-Csv -LiteralPath $Path -Encoding UTF8
+
+    $ext = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
+    $rows = switch ($ext) {
+        '.csv'  { Import-Csv -LiteralPath $Path -Encoding UTF8 }
+        '.xlsx' {
+            if (-not (Get-Module -ListAvailable ImportExcel)) {
+                throw "未找到 ImportExcel 模块，无法读取 Excel 文件 $Path。请先以管理员 PowerShell 运行: Install-Module ImportExcel -Scope AllUsers"
+            }
+            Import-Module ImportExcel -ErrorAction Stop
+            Import-Excel -LiteralPath $Path -WorksheetName $null
+        }
+        default { throw "不支持的源文件扩展名 '$ext'（仅支持 .csv / .xlsx）: $Path" }
+    }
+
+    if ($null -eq $rows) { $rows = @() }
+
     $valid = New-Object System.Collections.Generic.List[object]
     $invalid = New-Object System.Collections.Generic.List[object]
     $emailRegex = '^[^@\s]+@[^@\s]+\.[^@\s]+$'

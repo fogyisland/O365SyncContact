@@ -134,6 +134,8 @@ git commit -m "chore: scaffold mail contact sync project"
 **Interfaces:**
 - Produces: `Import-ContactCsv -Path <string>` → 返回哈希表 `@{ Valid = <PSCustomObject[]>; Invalid = <PSCustomObject[]> }`。每个 Valid 项含属性：`Email, DisplayName, FirstName, LastName, Company, Department, Title, Phone, MobilePhone`（`Email` 已小写去空格）。每个 Invalid 项含 `Row`（原始对象）与 `Reason`（字符串）。
 
+> **SUPERSEDED by Task 9:** 实际实现已重命名为 `Import-ContactFile`（按扩展名分派 .csv / .xlsx）；Task 9 末尾给出了完整的新接口与迁移说明。本节保留作为原始设计档案。
+
 - [ ] **Step 1: 写失败测试**
 
 在 `tests/MailContactSync.Tests.ps1` 追加：
@@ -1064,8 +1066,152 @@ git commit -m "docs: add deployment README"
 
 ---
 
+## Task 9: Excel (.xlsx) 支持 + 重命名（SUPERSEDES Task 2 的 Import-ContactCsv）
+
+**Files:**
+- Modify: `MailContactSync.psm1`
+- Modify: `Sync-MailContacts.ps1`
+- Modify: `config.sample.psd1`
+- Modify: `tests/MailContactSync.Tests.ps1`
+- Modify: `README.md`
+
+**Interfaces (replaces Task 2):**
+- Produces: `Import-ContactFile -Path <string>` → 按文件扩展名分派：`.csv` 用 `Import-Csv -Encoding UTF8`；`.xlsx` 用社区标准 `ImportExcel` 模块（Doug Finke）。返回哈希表 `@{ Valid = <PSCustomObject[]>; Invalid = <PSCustomObject[]> }`，与 Task 2 同形。其它扩展抛错。`Email` 已小写去空格；每个 Valid 项含 9 字段；每个 Invalid 项含 `Row` 与 `Reason`。`-Path` 不存在抛 `"源文件不存在: <path>"`。
+- XLSX 路径：先用 `Get-Module -ListAvailable ImportExcel` 探测模块，未找到抛 `"未找到 ImportExcel 模块，无法读取 Excel 文件 <path>。请先以管理员 PowerShell 运行: Install-Module ImportExcel -Scope AllUsers"`。
+- Config 字段：`config.psd1` 中 `CsvPath` → `SourceFile`，字符串值指向 `.csv` 或 `.xlsx` 文件。
+
+### 决策
+| 决策 | 选择 |
+|---|---|
+| Excel 读取方式 | `ImportExcel` 模块（社区标准；无需安装 Excel/COM） |
+| 函数命名 | 单函数 `Import-ContactFile`（按扩展名分派），不是双函数 |
+| 后向兼容 | **硬重命名**，无 `CsvPath` / `Import-ContactCsv` 兼容垫片（仓库刚首发，零历史用户负担） |
+| ImportExcel 缺失处理 | 抛带安装命令的清晰错误；不自动 Install-Module |
+| 测试策略 | `Mock -ModuleName MailContactSync` 拦截 `Import-Excel` / `Import-Module` / `Get-Module`；不依赖 ImportExcel 安装 |
+| Commit 风格 | `feat!:` + `BREAKING CHANGE:` footer（semver major） |
+
+### Step 1: 替换测试 `Import-ContactCsv` → `Import-ContactFile`（TDD RED）
+
+在 `tests/MailContactSync.Tests.ps1` 替换 `Describe 'Import-ContactCsv'` 为 `Describe 'Import-ContactFile'`（3 个 Context：CSV 分派 / XLSX 分派 / 不支持的扩展）+ 新增 `Describe 'SourceFile config key (manual smoke)'`。要点：
+- 真实 `Import-Csv` 端到端 + Mock `Import-Excel` 验证 `.csv` 路径不调用 ImportExcel
+- Mock `Get-Module -ListAvailable ImportExcel` + `Import-Module` + `Import-Excel` 覆盖 `.xlsx` 路径
+- `.txt` 抛错 + 不存在文件抛错
+- 全部 stub 函数（`Import-Excel` / `Get-Module` / `Import-Module`）必须有 typed `param()` 块，Pester ParameterFilter 才能取值（与 Task 5/6 同根因）
+- `Should -Invoke -ModuleName ...` 必须在调用点所在 `It` 块（不在 `BeforeAll`）内执行；Pester v6 BeforeAll/It 跨范围不共享 mock 跟踪
+
+### Step 2: 确认 RED
+
+```powershell
+pwsh -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Invoke-Pester -Path ./tests -Output Detailed"
+```
+预期：`Import-ContactFile` 未定义失败 + `Import-ContactCsv` 不再存在。
+
+### Step 3: 替换模块函数（GREEN）
+
+替换 `MailContactSync.psm1` 4-41 行的 `Import-ContactCsv`：
+
+```powershell
+function Import-ContactFile {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "源文件不存在: $Path"
+    }
+
+    $ext = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
+    $rows = switch ($ext) {
+        '.csv'  { Import-Csv -LiteralPath $Path -Encoding UTF8 }
+        '.xlsx' {
+            if (-not (Get-Module -ListAvailable ImportExcel)) {
+                throw "未找到 ImportExcel 模块，无法读取 Excel 文件 $Path。请先以管理员 PowerShell 运行: Install-Module ImportExcel -Scope AllUsers"
+            }
+            Import-Module ImportExcel -ErrorAction Stop
+            Import-Excel -LiteralPath $Path -WorksheetName $null
+        }
+        default { throw "不支持的源文件扩展名 '$ext'（仅支持 .csv / .xlsx）: $Path" }
+    }
+
+    if ($null -eq $rows) { $rows = @() }
+
+    $valid = New-Object System.Collections.Generic.List[object]
+    $invalid = New-Object System.Collections.Generic.List[object]
+    $emailRegex = '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+
+    foreach ($r in $rows) {
+        $email = ("$($r.Email)").Trim().ToLowerInvariant()
+        $display = ("$($r.DisplayName)").Trim()
+        if (-not $email) {
+            $invalid.Add([pscustomobject]@{ Row = $r; Reason = '缺少 Email' }); continue
+        }
+        if ($email -notmatch $emailRegex) {
+            $invalid.Add([pscustomobject]@{ Row = $r; Reason = "邮箱格式非法: $email" }); continue
+        }
+        if (-not $display) {
+            $invalid.Add([pscustomobject]@{ Row = $r; Reason = "缺少 DisplayName: $email" }); continue
+        }
+        $valid.Add([pscustomobject]@{
+            Email       = $email
+            DisplayName = $display
+            FirstName   = ("$($r.FirstName)").Trim()
+            LastName    = ("$($r.LastName)").Trim()
+            Company     = ("$($r.Company)").Trim()
+            Department  = ("$($r.Department)").Trim()
+            Title       = ("$($r.Title)").Trim()
+            Phone       = ("$($r.Phone)").Trim()
+            MobilePhone = ("$($r.MobilePhone)").Trim()
+        })
+    }
+    return @{ Valid = $valid.ToArray(); Invalid = $invalid.ToArray() }
+}
+```
+
+### Step 4: 更新 config + 编排 + README + Plan SUPERSEDED 注
+- `config.sample.psd1` line 8: `CsvPath` → `SourceFile = '...contacts.csv'   # .csv 或 .xlsx`
+- `Sync-MailContacts.ps1` 5 处替换：`Log "读取源文件..."`、函数名、`Log "源文件有效..."`、`$source.Valid` / `$source.Invalid`
+- `README.md`：标题加 `（CSV / Excel）`；§1 增加 `Install-Module ImportExcel -Scope AllUsers`；§3 `CSV/日志路径` → `源文件路径`；§5 重写为支持 .csv / .xlsx 的两段；§7 `CSV` → `CSV/XLSX`；§9 `CSV 中缺失` → `源文件中缺失`
+- Plan doc Task 2 的 `Produces` 行下增加 `SUPERSEDED by Task 9` 注（指向本节）
+
+### Step 5: 验证
+
+```bash
+# Syntax
+pwsh -NoProfile -Command "$null = [scriptblock]::Create((Get-Content .\MailContactSync.psm1 -Raw)); $null = [scriptblock]::Create((Get-Content .\Sync-MailContacts.ps1 -Raw)); Write-Host 'SYNTAX OK'"
+
+# Pester regression
+pwsh -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Invoke-Pester -Path ./tests -Output Detailed"
+# 期望 29/29 PASS
+
+# Config key smoke
+pwsh -NoProfile -Command "$c = Import-PowerShellDataFile .\config.sample.psd1; if (-not $c.SourceFile) { throw 'SourceFile missing' }; if ($c.ContainsKey('CsvPath')) { throw 'CsvPath still present' }; Write-Host 'CONFIG OK'"
+
+# BOM (5 files)
+for f in MailContactSync.psm1 Sync-MailContacts.ps1 config.sample.psd1 tests/MailContactSync.Tests.ps1 README.md; do head -c3 "$f" | od -An -tx1; done
+# 全部应为 ef bb bf
+```
+
+### Step 6: Commit
+
+```bash
+git add MailContactSync.psm1 Sync-MailContacts.ps1 config.sample.psd1 tests/MailContactSync.Tests.ps1 README.md docs/superpowers/plans/2026-07-11-mailcontact-csv-sync.md .superpowers/sdd/progress.md
+
+git commit -m "$(cat <<'EOF'
+feat!: add Excel .xlsx support; rename Import-ContactCsv -> Import-ContactFile and CsvPath -> SourceFile
+
+BREAKING CHANGE: Import-ContactCsv renamed to Import-ContactFile; config field CsvPath renamed to
+SourceFile. .xlsx dispatch via ImportExcel module (Doug Finke, community standard). Auto-detects
+module availability and throws with install hint if missing. All 21 prior tests still pass; new
+tests cover XLSX dispatch (mocked), unsupported extensions, missing files, config key migration.
+Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
+EOF
+)"
+```
+
+---
+
 ## 自检结果
 
 - **Spec 覆盖：** 认证(Task7)、CSV+编码(Task2/7)、比对(Task3)、镜像删除+标记(Task5)、彩色邮件(Task4)、SMTP+凭据(Task6)、错误处理+日志(Task7)、交付物(Task1/6/8) — 全部有对应任务。
 - **占位符：** 无 TBD / 泛化"加错误处理"等；每个代码步骤含完整代码。
-- **类型一致：** `Compare-ContactSets` 输出 `ToCreate/ToUpdate/ToDelete` 在 Task4/5/7 一致引用；`ToUpdate` 项的 `Desired`/`ChangedFields` 命名跨任务一致；`Import-ContactCsv` 的 `Valid/Invalid` 命名一致；`Invoke-ContactChanges` 的 `Failed` 命名一致。
+- **类型一致：** `Compare-ContactSets` 输出 `ToCreate/ToUpdate/ToDelete` 在 Task4/5/7 一致引用；`ToUpdate` 项的 `Desired`/`ChangedFields` 命名跨任务一致；`Import-ContactCsv`（现 `Import-ContactFile`）的 `Valid/Invalid` 命名一致；`Invoke-ContactChanges` 的 `Failed` 命名一致。
+- **Task 9 增量：** 新增 .xlsx 分派支持；硬重命名；`Install-Module ImportExcel` 作为运行 .xlsx 的前置（README §1）。

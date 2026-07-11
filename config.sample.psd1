@@ -5,7 +5,7 @@
     Organization       = 'contoso.onmicrosoft.com'
 
     # --- 数据与日志 ---
-    CsvPath            = 'D:\ToolDevelop\Office365Sync\contacts.csv'
+    SourceFile         = 'D:\ToolDevelop\Office365Sync\contacts.csv'   # .csv 或 .xlsx
     LogPath            = 'D:\ToolDevelop\Office365Sync\logs'
     ManagedTag         = 'CSVSync'   # 写入 CustomAttribute2
     DisplayNameTag     = '(coremail)' # 追加到 DisplayName 末尾，如 张三 (coremail)

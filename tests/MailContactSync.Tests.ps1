@@ -44,31 +44,125 @@ Describe 'Send-SyncReport' {
     }
 }
 
-Describe 'Import-ContactCsv' {
+Describe 'Import-ContactFile' {
     BeforeAll {
-        $tmp = Join-Path $TestDrive 'c.csv'
+        # --- CSV 端到端（真 Import-Csv）---
+        $tmpCsv = Join-Path $TestDrive 'c.csv'
         $lines = @(
             'Email,DisplayName,FirstName,LastName,Company,Department,Title,Phone,MobilePhone'
             'ZHANG.San@Partner.com , 张三,三,张,合作伙伴科技,采购部,采购经理,010-1,138'
             'bad-email,李四,四,李,公司,部门,职位,021,139'
             ',无邮箱,,,,,,'
         )
-        [System.IO.File]::WriteAllLines($tmp, $lines, (New-Object System.Text.UTF8Encoding($true)))
-        $script:result = Import-ContactCsv -Path $tmp
+        [System.IO.File]::WriteAllLines($tmpCsv, $lines, (New-Object System.Text.UTF8Encoding($true)))
+
+        # --- XLSX 仅分派测试（Mock Import-Excel）---
+        $tmpXlsx = Join-Path $TestDrive 'c.xlsx'
+        [System.IO.File]::WriteAllBytes($tmpXlsx, [byte[]]::new(0))
+
+        # 与 Task 5/6 同根因：stub 必须有 typed param()，ParameterFilter 才能取值
+        function global:Import-Excel {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$LiteralPath,
+                [Parameter()]$WorksheetName,
+                [Parameter()][string]$Path
+            )
+        }
+        function global:Get-Module {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Name,
+                [Parameter()][switch]$ListAvailable
+            )
+        }
+        function global:Import-Module {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Name,
+                [Parameter()][string]$ErrorAction
+            )
+        }
     }
 
-    It 'keeps the valid Chinese row' {
-        $script:result.Valid.Count | Should -Be 1
-        $script:result.Valid[0].DisplayName | Should -Be '张三'
+    Context 'CSV path (extension dispatch)' {
+        BeforeAll {
+            Mock -ModuleName MailContactSync Import-Excel { return @() }
+        }
+        It 'keeps the valid Chinese row' {
+            $r = Import-ContactFile -Path $tmpCsv
+            $r.Valid.Count | Should -Be 1
+            $r.Valid[0].DisplayName | Should -Be '张三'
+        }
+        It 'normalizes email to lowercase and trims' {
+            $r = Import-ContactFile -Path $tmpCsv
+            $r.Valid[0].Email | Should -Be 'zhang.san@partner.com'
+        }
+        It 'rejects invalid email and missing email' {
+            $r = Import-ContactFile -Path $tmpCsv
+            $r.Invalid.Count | Should -Be 2
+        }
+        It 'emits Chinese Reason text without mojibake' {
+            $r = Import-ContactFile -Path $tmpCsv
+            ($r.Invalid.Reason -join ' ') | Should -Match '邮箱格式非法'
+        }
+        It 'does not invoke Import-Excel on .csv path' {
+            Import-ContactFile -Path $tmpCsv | Out-Null
+            Should -Invoke -ModuleName MailContactSync Import-Excel -Times 0
+        }
     }
-    It 'normalizes email to lowercase and trims' {
-        $script:result.Valid[0].Email | Should -Be 'zhang.san@partner.com'
+
+    Context 'XLSX path (extension dispatch)' {
+        BeforeAll {
+            Mock -ModuleName MailContactSync Get-Module {
+                return [pscustomobject]@{ Name = 'ImportExcel' }
+            } -ParameterFilter { $Name -eq 'ImportExcel' -and $ListAvailable }
+            Mock -ModuleName MailContactSync Import-Module { }
+            Mock -ModuleName MailContactSync Import-Excel {
+                return @(
+                    [pscustomobject]@{ Email='wang.wu@partner.com'; DisplayName='王五'; FirstName='五'; LastName='王'; Company=''; Department=''; Title=''; Phone=''; MobilePhone='' },
+                    [pscustomobject]@{ Email=''; DisplayName='无邮箱行'; FirstName=''; LastName=''; Company=''; Department=''; Title=''; Phone=''; MobilePhone='' }
+                )
+            }
+        }
+        It 'returns one valid row with normalized email' {
+            $r = Import-ContactFile -Path $tmpXlsx
+            $r.Valid.Count | Should -Be 1
+            $r.Valid[0].Email | Should -Be 'wang.wu@partner.com'
+            $r.Valid[0].DisplayName | Should -Be '王五'
+        }
+        It 'classifies rows with missing email as Invalid' {
+            $r = Import-ContactFile -Path $tmpXlsx
+            $r.Invalid.Count | Should -Be 1
+            ($r.Invalid.Reason -join ' ') | Should -Match '缺少 Email'
+        }
+        It 'invokes Import-Excel once with the literal xlsx path' {
+            Import-ContactFile -Path $tmpXlsx | Out-Null
+            Should -Invoke -ModuleName MailContactSync Import-Excel -Times 1 -ParameterFilter { $LiteralPath -eq $tmpXlsx }
+        }
+        It 'checks Get-Module for ImportExcel availability' {
+            Import-ContactFile -Path $tmpXlsx | Out-Null
+            Should -Invoke -ModuleName MailContactSync Get-Module -Times 1 -ParameterFilter { $Name -eq 'ImportExcel' -and $ListAvailable }
+        }
     }
-    It 'rejects invalid email and missing email' {
-        $script:result.Invalid.Count | Should -Be 2
+
+    Context 'unsupported extension' {
+        It 'throws with extension name in message' {
+            $bad = Join-Path $TestDrive 'c.txt'
+            [System.IO.File]::WriteAllText($bad, 'x', (New-Object System.Text.UTF8Encoding($true)))
+            { Import-ContactFile -Path $bad } | Should -Throw -ExpectedMessage "不支持的源文件扩展名*"
+        }
+        It 'throws on missing file' {
+            { Import-ContactFile -Path (Join-Path $TestDrive 'nope.csv') } | Should -Throw -ExpectedMessage '源文件不存在*'
+        }
     }
-    It 'emits Chinese Reason text without mojibake' {
-        ($script:result.Invalid.Reason -join ' ') | Should -Match '邮箱格式非法'
+}
+
+Describe 'SourceFile config key (manual smoke)' {
+    It 'config.sample.psd1 defines SourceFile (and not CsvPath)' {
+        $cfg = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot '..\config.sample.psd1')
+        $cfg.SourceFile | Should -Not -BeNullOrEmpty
+        $cfg.ContainsKey('CsvPath') | Should -BeFalse
     }
 }
 
