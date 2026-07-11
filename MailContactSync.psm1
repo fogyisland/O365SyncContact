@@ -172,4 +172,68 @@ function Format-SyncReport {
     return $sb.ToString()
 }
 
+function Get-ManagedContacts {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ManagedTag)
+
+    $mailContacts = Get-MailContact -ResultSize Unlimited -Filter "CustomAttribute2 -eq '$ManagedTag'"
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($mc in $mailContacts) {
+        $c = Get-Contact -Identity $mc.Identity
+        $out.Add([pscustomobject]@{
+            Email       = ("$($mc.ExternalEmailAddress)" -replace '^SMTP:','').Trim().ToLowerInvariant()
+            Identity    = $mc.Identity
+            DisplayName = "$($mc.DisplayName)"
+            FirstName   = "$($c.FirstName)"
+            LastName    = "$($c.LastName)"
+            Company     = "$($c.Company)"
+            Department  = "$($c.Department)"
+            Title       = "$($c.Title)"
+            Phone       = "$($c.Phone)"
+            MobilePhone = "$($c.MobilePhone)"
+        })
+    }
+    return $out.ToArray()
+}
+
+function Invoke-ContactChanges {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Diff,
+        [Parameter(Mandatory)][string]$ManagedTag
+    )
+    $failed = New-Object System.Collections.Generic.List[object]
+
+    foreach ($c in $Diff.ToCreate) {
+        try {
+            New-MailContact -Name $c.DisplayName -DisplayName $c.DisplayName `
+                -ExternalEmailAddress $c.Email -FirstName $c.FirstName -LastName $c.LastName -ErrorAction Stop | Out-Null
+            Set-MailContact -Identity $c.Email -CustomAttribute2 $ManagedTag -ErrorAction Stop
+            Set-Contact -Identity $c.Email -Company $c.Company -Department $c.Department `
+                -Title $c.Title -Phone $c.Phone -MobilePhone $c.MobilePhone -ErrorAction Stop
+        } catch {
+            $failed.Add([pscustomobject]@{ Email=$c.Email; Reason="新建失败: $($_.Exception.Message)" })
+        }
+    }
+    foreach ($u in $Diff.ToUpdate) {
+        $d = $u.Desired
+        try {
+            Set-MailContact -Identity $d.Email -DisplayName $d.DisplayName -ErrorAction Stop
+            Set-Contact -Identity $d.Email -FirstName $d.FirstName -LastName $d.LastName `
+                -Company $d.Company -Department $d.Department -Title $d.Title `
+                -Phone $d.Phone -MobilePhone $d.MobilePhone -ErrorAction Stop
+        } catch {
+            $failed.Add([pscustomobject]@{ Email=$d.Email; Reason="更新失败: $($_.Exception.Message)" })
+        }
+    }
+    foreach ($c in $Diff.ToDelete) {
+        try {
+            Remove-MailContact -Identity $c.Email -Confirm:$false -ErrorAction Stop
+        } catch {
+            $failed.Add([pscustomobject]@{ Email=$c.Email; Reason="删除失败: $($_.Exception.Message)" })
+        }
+    }
+    return @{ Failed = $failed.ToArray() }
+}
+
 Export-ModuleMember -Function *-*

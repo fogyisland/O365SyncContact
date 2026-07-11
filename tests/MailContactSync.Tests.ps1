@@ -120,3 +120,77 @@ Describe 'Add-DisplayNameTag' {
         (Add-DisplayNameTag -Contacts $one -Tag '(sync)')[0].DisplayName | Should -Be '丙 (sync)'
     }
 }
+
+Describe 'Invoke-ContactChanges' {
+    BeforeAll {
+        # 在模块作用域内 Mock Exchange cmdlet
+        # 定义 stub 以便 Mock -ModuleName 找到目标 cmdlet（EXO module 不存在）——
+        # 这些 stub 必须有 param() 让 PowerShell 绑定参数，Pester 才能在 ParameterFilter 中取值
+        function global:New-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Name,
+                [Parameter()][string]$DisplayName,
+                [Parameter()][string]$ExternalEmailAddress,
+                [Parameter()][string]$FirstName,
+                [Parameter()][string]$LastName
+            )
+        }
+        function global:Set-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][string]$CustomAttribute2,
+                [Parameter()][string]$DisplayName
+            )
+        }
+        function global:Set-Contact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][string]$FirstName,
+                [Parameter()][string]$LastName,
+                [Parameter()][string]$Company,
+                [Parameter()][string]$Department,
+                [Parameter()][string]$Title,
+                [Parameter()][string]$Phone,
+                [Parameter()][string]$MobilePhone
+            )
+        }
+        function global:Remove-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][switch]$Confirm
+            )
+        }
+        function global:Get-MailContact {
+            [CmdletBinding()]
+            param(
+                [Parameter()][string]$Identity,
+                [Parameter()][string]$Filter,
+                [Parameter()][int]$ResultSize
+            )
+        }
+        function global:Get-Contact {
+            [CmdletBinding()]
+            param([Parameter()][string]$Identity)
+        }
+        Mock -ModuleName MailContactSync New-MailContact { }
+        Mock -ModuleName MailContactSync Set-MailContact { }
+        Mock -ModuleName MailContactSync Set-Contact { }
+        Mock -ModuleName MailContactSync Remove-MailContact { }
+    }
+    It 'calls New/Set/Remove per diff and tags new contacts' {
+        $diff = [pscustomobject]@{
+            ToCreate = @([pscustomobject]@{ Email='a@x.com'; DisplayName='甲'; FirstName='';LastName='';Company='';Department='';Title='';Phone='';MobilePhone='' })
+            ToUpdate = @([pscustomobject]@{ Desired=[pscustomobject]@{ Email='b@x.com'; DisplayName='乙'; FirstName='';LastName='';Company='C';Department='';Title='';Phone='';MobilePhone='' }; ChangedFields=@('Company') })
+            ToDelete = @([pscustomobject]@{ Email='c@x.com'; DisplayName='丙' })
+        }
+        $res = Invoke-ContactChanges -Diff $diff -ManagedTag 'CSVSync'
+        Should -Invoke -ModuleName MailContactSync New-MailContact -Times 1
+        Should -Invoke -ModuleName MailContactSync Set-MailContact -Times 1 -ParameterFilter { $CustomAttribute2 -eq 'CSVSync' }
+        Should -Invoke -ModuleName MailContactSync Remove-MailContact -Times 1
+        $res.Failed.Count | Should -Be 0
+    }
+}
