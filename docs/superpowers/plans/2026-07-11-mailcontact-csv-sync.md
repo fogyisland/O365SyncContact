@@ -337,6 +337,141 @@ git commit -m "feat: add contact diff engine"
 
 ---
 
+## Task 3.5: DisplayName (coremail) 标签（Add-DisplayNameTag）
+
+**Files:**
+- Modify: `MailContactSync.psm1`
+- Test: `tests/MailContactSync.Tests.ps1`
+
+**Interfaces:**
+- Consumes: Task 2 的 Valid 联系人对象数组（`Email, DisplayName, FirstName, ...`）。
+- Produces: `Add-DisplayNameTag -Contacts <obj[]> [-Tag <string>]` → 返回新数组，每个对象的 `DisplayName` 末尾追加 ` (Tag)`。**幂等**：若末尾已有 ` (Tag)`（含半角空格），不再追加。默认 `Tag = '(coremail)'`。返回的对象是新建的 pscustomobject（不修改原对象）。空数组直接返回空数组。
+
+**关键约束（来自 Global Constraints）：**
+- 标签在比对与写入之前统一施加，且幂等。否则每次运行都会把 O365 上的 `张三 (coremail)` 与 CSV 的 `张三` 误判为修改。
+- Name 字段由 EXO 在创建时跟随 DisplayName（Task 5 实现），本函数只管 DisplayName。
+
+- [ ] **Step 1: 写失败测试**
+
+追加到 `tests/MailContactSync.Tests.ps1` 的 `Describe` 列表末尾：
+
+```powershell
+Describe 'Add-DisplayNameTag' {
+    BeforeAll {
+        $script:contacts = @(
+            [pscustomobject]@{ Email='a@x.com'; DisplayName='张三' }
+            [pscustomobject]@{ Email='b@x.com'; DisplayName='John Doe' }
+            [pscustomobject]@{ Email='c@x.com'; DisplayName='王五 (coremail)' }
+            [pscustomobject]@{ Email='d@x.com'; DisplayName='Alice (coremail)' }
+        )
+        $script:tagged = Add-DisplayNameTag -Contacts $script:contacts
+    }
+    It 'appends tag to plain Chinese name' {
+        ($script:tagged | Where-Object Email -EQ 'a@x.com').DisplayName | Should -Be '张三 (coremail)'
+    }
+    It 'appends tag to plain English name' {
+        ($script:tagged | Where-Object Email -EQ 'b@x.com').DisplayName | Should -Be 'John Doe (coremail)'
+    }
+    It 'is idempotent: does not double-append Chinese name with tag' {
+        ($script:tagged | Where-Object Email -EQ 'c@x.com').DisplayName | Should -Be '王五 (coremail)'
+    }
+    It 'is idempotent: does not double-append English name with tag' {
+        ($script:tagged | Where-Object Email -EQ 'd@x.com').DisplayName | Should -Be 'Alice (coremail)'
+    }
+    It 'does not mutate the input objects' {
+        # 输入对象保持原样（防回归：实现不应就地改写）
+        ($script:contacts | Where-Object Email -EQ 'a@x.com').DisplayName | Should -Be '张三'
+    }
+    It 'preserves the count and email keys' {
+        $script:tagged.Count | Should -Be 4
+        ($script:tagged.Email -join ',') | Should -Be 'a@x.com,b@x.com,c@x.com,d@x.com'
+    }
+    It 'handles empty input' {
+        Add-DisplayNameTag -Contacts @() | Should -BeNullOrEmpty
+    }
+    It 'honors a custom tag' {
+        $one = @([pscustomobject]@{ Email='e@x.com'; DisplayName='丙' })
+        (Add-DisplayNameTag -Contacts $one -Tag '(sync)')[0].DisplayName | Should -Be '丙 (sync)'
+    }
+}
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+Run:
+```bash
+powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Invoke-Pester -Path ./tests -Output Detailed"
+```
+Expected: FAIL，`Add-DisplayNameTag` 未定义；已有 Task 2/3 测试仍 PASS。
+
+- [ ] **Step 3: 实现函数**
+
+追加到 `MailContactSync.psm1`：
+
+```powershell
+function Add-DisplayNameTag {
+    [CmdletBinding()]
+    param(
+        [object[]]$Contacts = @(),
+        [string]$Tag = '(coremail)'
+    )
+    if ($null -eq $Contacts -or $Contacts.Count -eq 0) { return @() }
+    $suffix = " ($Tag)"
+    $result = New-Object System.Collections.Generic.List[object]
+    foreach ($c in $Contacts) {
+        $name = if ($null -eq $c.DisplayName) { '' } else { [string]$c.DisplayName }
+        if ($name.EndsWith($suffix, [System.StringComparison]::Ordinal)) {
+            $newName = $name
+        } else {
+            $newName = "$name$suffix"
+        }
+        $result.Add([pscustomobject]@{
+            Email        = $c.Email
+            DisplayName  = $newName
+            FirstName    = $c.FirstName
+            LastName     = $c.LastName
+            Company      = $c.Company
+            Department   = $c.Department
+            Title        = $c.Title
+            Phone        = $c.Phone
+            MobilePhone  = $c.MobilePhone
+        })
+    }
+    return $result.ToArray()
+}
+```
+
+- [ ] **Step 4: 运行确认通过**
+
+Run:
+```bash
+powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Invoke-Pester -Path ./tests -Output Detailed"
+```
+Expected: 全部 PASS（包含 Task 2/3 的中文断言，无 mojibake）。
+
+- [ ] **Step 5: 验证并强制 UTF-8 BOM**
+
+```bash
+head -c3 MailContactSync.psm1 | od -An -tx1     # 应为 ef bb bf
+head -c3 tests/MailContactSync.Tests.ps1 | od -An -tx1   # 应为 ef bb bf
+```
+
+如缺 BOM，用 PowerShell 重存（5.1 不会把脚本里的中文当 GBK 解）：
+
+```bash
+powershell -NoProfile -Command "$p='MailContactSync.psm1'; $t=[IO.File]::ReadAllText($p,[Text.Encoding]::UTF8); [IO.File]::WriteAllText($p,$t,(New-Object Text.UTF8Encoding($true)))"
+powershell -NoProfile -Command "$p='tests/MailContactSync.Tests.ps1'; $t=[IO.File]::ReadAllText($p,[Text.Encoding]::UTF8); [IO.File]::WriteAllText($p,$t,(New-Object Text.UTF8Encoding($true)))"
+```
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add MailContactSync.psm1 tests/MailContactSync.Tests.ps1
+git commit -m "feat: add idempotent DisplayName (coremail) tagger"
+```
+
+---
+
 ## Task 4: HTML 报告生成（Format-SyncReport）
 
 **Files:**
