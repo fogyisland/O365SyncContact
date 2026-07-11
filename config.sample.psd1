@@ -1,4 +1,4 @@
-@{
+﻿@{
     # --- Exchange Online 证书 App-only 认证 ---
     AppId              = '00000000-0000-0000-0000-000000000000'
     CertificateThumbprint = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
@@ -8,6 +8,7 @@
     CsvPath            = 'D:\ToolDevelop\Office365Sync\contacts.csv'
     LogPath            = 'D:\ToolDevelop\Office365Sync\logs'
     ManagedTag         = 'CSVSync'   # 写入 CustomAttribute2
+    DisplayNameTag     = '(coremail)' # 追加到 DisplayName 末尾，如 张三 (coremail)
 
     # --- SMTP ---
     SmtpServer         = 'smtp.contoso.com'
