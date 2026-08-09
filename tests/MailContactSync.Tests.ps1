@@ -69,8 +69,6 @@ Describe 'Import-ContactFile' {
         function global:Import-Excel {
             [CmdletBinding()]
             param(
-                [Parameter()][string]$LiteralPath,
-                [Parameter()]$WorksheetName,
                 [Parameter()][string]$Path
             )
         }
@@ -141,9 +139,9 @@ Describe 'Import-ContactFile' {
             $r.Invalid.Count | Should -Be 1
             ($r.Invalid.Reason -join ' ') | Should -Match '缺少 Email'
         }
-        It 'invokes Import-Excel once with the literal xlsx path' {
+        It 'invokes Import-Excel once with the xlsx path' {
             Import-ContactFile -Path $tmpXlsx | Out-Null
-            Should -Invoke -ModuleName MailContactSync Import-Excel -Times 1 -ParameterFilter { $LiteralPath -eq $tmpXlsx }
+            Should -Invoke -ModuleName MailContactSync Import-Excel -Times 1 -ParameterFilter { $Path -eq $tmpXlsx }
         }
         It 'checks Get-Module for ImportExcel availability' {
             Import-ContactFile -Path $tmpXlsx | Out-Null

@@ -17,7 +17,9 @@ function Import-ContactFile {
                 throw "未找到 ImportExcel 模块，无法读取 Excel 文件 $Path。请先以管理员 PowerShell 运行: Install-Module ImportExcel -Scope AllUsers"
             }
             Import-Module ImportExcel -ErrorAction Stop
-            Import-Excel -LiteralPath $Path -WorksheetName $null
+            # 不传 -WorksheetName,ImportExcel 默认取第一张工作表(传 $null 会被 ImportExcel 7.x 参数验证拒绝)
+            # 用 -Path(ImportExcel 7.x 没有 -LiteralPath)
+            Import-Excel -Path $Path
         }
         default { throw "不支持的源文件扩展名 '$ext'（仅支持 .csv / .xlsx）: $Path" }
     }
